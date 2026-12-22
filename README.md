@@ -12,7 +12,7 @@ Go to **Releases**, download `TrimCrop_…_x64-setup.exe` and run it. Windows ma
 4. Name regions in the list. The names become the file names.
 5. **Export** asks where to save. Green **Lossless** means picture and sound are copied untouched.
 
-In points snap to keyframes (the small ticks), because a lossless cut can only start there. Out points can be on any frame. A lossless clip can carry up to a few extra frames at its end.
+In and out points stay on exactly the frame you pick. A lossless cut can only begin on a keyframe (the small ticks), so a lossless clip starts at the last keyframe before your in point; that extra bit is shown striped on the timeline. It can also carry a few extra frames at its end. Re-encoded clips start exactly on the in point.
 
 ## Crop and downscale
 Each has its own on/off button. When either one is on, the button says **Re-encode**: H.264, CRF 16, original frame rate. AAC sound is copied, other sound becomes AAC 320 kb/s. Videos are never stretched or enlarged. The crop applies to the whole video.

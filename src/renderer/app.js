@@ -34,6 +34,7 @@ const tcApi = window.tc;
 function floorIdx(a, t) { let l = 0, h = a.length - 1; while (l < h) { const m = (l + h + 1) >> 1; if (a[m] <= t) l = m; else h = m - 1; } return l; }
 const half = () => 0.5 / info.fps;
 const frameAt = t => floorIdx(info.frames, t + 0.002);
+const lead = r => reenc() ? 0 : Math.max(0, r.start - keyAt(r.start)); // extra a lossless clip carries before the in point
 const keyAt = t => info.keys[floorIdx(info.keys, t + 0.002)];
 let target = null; // where the playhead is heading while the picture catches up
 const now = () => target ?? v.currentTime;
@@ -97,7 +98,7 @@ function warn(t) { $('hint').className = 'warn'; $('hint').textContent = t; clea
 const cur = () => st && st.regions.find(r => r.id === sel);
 function setIn() {
   if (!info) return;
-  const k = keyAt(now()), r = cur();
+  const k = info.frames[frameAt(now())], r = cur(); // exactly the frame you see
   if (r) { if (k >= r.end - half()) return warn('The in point has to be before the out point.'); r.start = k; r.thumb = null; commit(); }
   else { pending = k; refresh(); }
 }
@@ -122,7 +123,7 @@ function hint() {
   clearTimeout(warnT);
   const h = $('hint'), r = cur(); h.className = '';
   if (!info) return void (h.textContent = '');
-  h.innerHTML = r ? `Editing <b style="color:${r.color}">${esc(r.name)}</b>: <b>i</b> and <b>o</b> move its edges. Press <b>Esc</b> when you're done.`
+  h.innerHTML = r ? `Editing <b style="color:${r.color}">${esc(r.name)}</b>: <b>i</b> and <b>o</b> move its edges. Press <b>Esc</b> when you're done.${lead(r) > half() ? ` Lossless: the clip will start ${lead(r).toFixed(2)} s before your in point (striped part).` : ''}`
     : pending != null ? `In point set at <b>${tcode(pending)}</b>. Now press <b>o</b> where the region ends.`
     : `<b>i</b> starts ${st.regions.length ? 'the next' : 'a'} region, <b>o</b> ends it. Click a region's bar to change it. Mouse wheel zooms, Shift + wheel scrolls.`;
 }
@@ -212,6 +213,11 @@ function paint() {
     c.save(); c.beginPath(); c.rect(x, yLane, w, LANE); c.clip(); c.fillStyle = '#16212c'; c.font = '600 13px "Segoe UI",sans-serif'; c.fillText(name, Math.max(x, 0) + (on ? 14 : 8), yLane + 13); c.restore();
     if (on) for (const q of [x, x + w]) { c.beginPath(); c.arc(q, yLane + 13, 8, 0, 7); c.fillStyle = '#fff'; c.fill(); c.strokeStyle = col; c.lineWidth = 3; c.stroke(); }
   };
+  for (const r of ordered()) if (lead(r) > half()) { // striped: the bit a lossless clip includes before the in point
+    const x = xOf(keyAt(r.start)), w = xOf(r.start) - x;
+    c.save(); c.beginPath(); c.rect(x, yLane + 4, w, LANE - 12); c.clip(); c.strokeStyle = r.color; c.globalAlpha = .75; c.lineWidth = 2;
+    c.beginPath(); for (let q = Math.floor(Math.max(x, 0) / 7) * 7 - 28; q < Math.min(x + w, W); q += 7) { c.moveTo(q, yLane + LANE); c.lineTo(q + 26, yLane); } c.stroke(); c.restore();
+  }
   for (const r of ordered()) if (r.id !== sel) bar(r.start, r.end, r.color, false, r.name);
   if (cur()) bar(cur().start, cur().end, cur().color, true, cur().name);
   if (pending != null) { const x = xOf(pending), e = Math.max(xOf(now()), x + 3), col = COLORS[(st.next - 1) % COLORS.length]; c.globalAlpha = .3; c.fillStyle = col; c.fillRect(x, yFilm, e - x, FILM + 16 + LANE - 4); c.globalAlpha = 1; c.fillRect(x - 1, yFilm, 3, FILM + 16 + LANE - 4); }
@@ -244,7 +250,7 @@ tl.onpointermove = e => {
   const t = clamp(tOf(h.x), 0, info.duration);
   if (dragging.k === 'scrub') return seek(t);
   const r = cur(); if (!r) return; moved = true;
-  if (dragging.k === 'in') { const i = floorIdx(info.keys, t), k = i + 1 < info.keys.length && info.keys[i + 1] - t < t - info.keys[i] ? info.keys[i + 1] : info.keys[i]; if (k < r.end - half()) { r.start = k; seek(k + 0.002); } }
+  if (dragging.k === 'in') { const i = frameAt(t), k = info.frames[i]; if (k < r.end - half()) { r.start = k; seekFrame(i); } }
   else { const i = frameAt(t), en = i + 1 < info.frames.length ? info.frames[i + 1] : info.duration; if (en > r.start + half()) { r.end = en; seekFrame(i); } }
   draw();
 };

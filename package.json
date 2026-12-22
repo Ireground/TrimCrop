@@ -1,7 +1,7 @@
 {
   "name": "trimcrop",
   "productName": "TrimCrop",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Trim MP4 video without re-encoding, plus crop and downscale.",
   "main": "src/main.js",
   "author": "Ireground",

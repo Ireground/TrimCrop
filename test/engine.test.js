@@ -61,6 +61,16 @@ async function syncError(orig, origL, cut, cutL, start) {
       if (!ok) bad++;
       console.log(ok ? 'ok  ' : 'FAIL', f, `[${a.toFixed(3)} - ${b.toFixed(3)}]`, `want ${want.length} got ${got.length}`, 'first', firstOk, 'all', covers, 'sound offset', off.toFixed(3), 'sync error', sync.toFixed(3), path.extname(r.out));
     }
+    // in point between keyframes: lossless starts on the keyframe before it, re-encode on the exact frame
+    const j = info.frames.indexOf(k[1]) + 7, mid = info.frames[j], stop = info.frames[j + 30];
+    const x1 = await hashes((await E.exportClip({ info, out: P('mid_' + f), start: mid, end: stop })).out);
+    const okMid = all.slice(j - 7, j + 30).every((h, i) => x1[i] === h);
+    const gray = async (file, n) => (await E.run(['-loglevel', 'error', '-i', file, '-vf', `select=eq(n\\,${n}),scale=160:90`, '-frames:v', '1', '-pix_fmt', 'gray', '-f', 'rawvideo', '-'], { binary: true })).stdout;
+    const rx = (await E.exportClip({ info, out: P('midre_' + f), start: mid, end: stop, crop: { x: 0, y: 0, w: info.width - 2, h: info.height } })).out, g = await gray(rx, 0);
+    const diff = async n => { const b = await gray(P(f), n); let s = 0; for (let i = 0; i < b.length; i++) s += Math.abs(b[i] - g[i]); return s; };
+    const ds = [await diff(j - 1), await diff(j), await diff(j + 1)], okRe = ds[1] < ds[0] && ds[1] < ds[2] && (await E.probe(rx)).frames.length === 30;
+    if (!okMid || !okRe) bad++;
+    console.log(okMid && okRe ? 'ok  ' : 'FAIL', f, 'in point between keyframes', 'lossless', okMid, 're-encode exact', okRe, ds.join('/'));
     // re-encode: crop + downscale, right number of frames
     const r = await E.exportClip({ info, out: P('re_' + f), start: k[1], end: info.frames[info.frames.findIndex(x => x >= k[1] - 1e-4) + 50], crop: { x: 10, y: 20, w: 300, h: 200 }, box: { w: 160, h: 160 } });
     const q = await E.probe(r.out), sy = info.audio ? await syncError(P(f), oL, r.out, await lens(r.out), k[1]) : 0;

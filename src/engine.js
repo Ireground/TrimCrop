@@ -106,6 +106,12 @@ function filters(info, crop, box) {
   return f;
 }
 
+function keyBefore(info, t) {
+  let k = info.keys[0];
+  for (const x of info.keys) { if (x > t + 0.002) break; k = x; }
+  return k;
+}
+
 /** One clip. o = {info, out, start, end (null = whole file), crop, box} */
 async function exportClip(o, { onProgress, signal } = {}) {
   const { info } = o;
@@ -113,7 +119,8 @@ async function exportClip(o, { onProgress, signal } = {}) {
   const lossless = !o.crop && !o.box;
   const whole = o.start == null;
   const half = 0.5 / info.fps;
-  const start = whole ? 0 : o.start, end = whole ? info.duration : o.end;
+  // A lossless clip can only begin on a keyframe, so it starts at the last one before the in point.
+  const start = whole ? 0 : lossless ? keyBefore(info, o.start) : o.start, end = whole ? info.duration : o.end;
   const args = ['-hide_banner', '-nostats', '-progress', 'pipe:1', '-y'];
   // Aim a hair after the wanted frame so rounding can't land on the one before it.
   const seek = start - info.startTime;
