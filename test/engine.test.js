@@ -78,6 +78,38 @@ async function syncError(orig, origL, cut, cutL, start) {
     if (!ok) bad++;
     console.log(ok ? 'ok  ' : 'FAIL', f, 're-encode', q.width, q.height, q.frames.length, q.fps, 'sync error', sy.toFixed(3));
   }
+  // AVI: hunting-cam style Motion JPEG, old and new index, several kinds of sound
+  const avi = require('../src/avi');
+  for (const [f, rate, ...args] of [
+    ['cam.avi', '30', '-c:v', 'mjpeg', '-q:v', '3', '-pix_fmt', 'yuvj420p', '-c:a', 'pcm_s16le'],
+    ['cam_ntsc.avi', '30000/1001', '-c:v', 'mjpeg', '-q:v', '3', '-pix_fmt', 'yuvj420p', '-c:a', 'adpcm_ima_wav', '-ar', '48000'],
+    ['cam_silent.avi', '25', '-c:v', 'mjpeg', '-q:v', '3', '-pix_fmt', 'yuvj420p', '-an'],
+    ['xvid.avi', '25', '-c:v', 'mpeg4', '-vtag', 'XVID', '-q:v', '3', '-g', '40', '-c:a', 'pcm_s16le']]) {
+    await ff(...src('640x360', rate, 8), ...args, P(f));
+    const info = await E.probe(P(f)), all = await hashes(P(f)), oL = await lens(P(f)), jpg = f.startsWith('cam');
+    let ok = info.avi && all.length === info.frames.length && !!info.mjpeg === jpg && (!jpg || info.keys.length === all.length);
+    if (jpg) for (const i of [0, 57, all.length - 1]) { // the pictures shown in the app are the real ones
+      fs.writeFileSync(P('one.jpg'), await E.jpegFrame(info, i));
+      if ((await hashes(P('one.jpg')))[0] !== all[i]) { ok = false; console.log('wrong picture', i); }
+    }
+    E.closeFrames(info);
+    // the old-style index has to give the same answer as the new one
+    const raw = fs.readFileSync(P(f)); for (let p; (p = raw.indexOf('indx')) >= 0;) raw.write('JUNK', p, 'latin1');
+    fs.writeFileSync(P('old.avi'), raw);
+    const A = avi.readIndex(P(f)), B = avi.readIndex(P('old.avi'));
+    if (!B || JSON.stringify([A.pos, A.len, A.keys]) !== JSON.stringify([B.pos, B.len, B.keys])) { ok = false; console.log('old index differs'); }
+    if (!ok) bad++;
+    console.log(ok ? 'ok  ' : 'FAIL', f, 'opening', info.frames.length, 'frames', info.keys.length, 'keyframes');
+    const k = jpg ? 77 : info.frames.indexOf(info.keys[2]), a = info.frames[k], b = info.frames[k + 60];
+    const r = await E.exportClip({ info, out: P('cut.mp4'), start: a, end: b }), got = await hashes(r.out);
+    const same = got.length >= 60 && got.length <= 62 && all.slice(k, k + 60).every((h, i) => got[i] === h);
+    const sy = info.audio ? await syncError(P(f), oL, r.out, await lens(r.out), a) : 0;
+    const m = await E.exportClip({ info, out: P('conv.mp4'), start: a, end: b, mp4: true }), q = await E.probe(m.out);
+    const sm = info.audio ? await syncError(P(f), oL, m.out, await lens(m.out), a) : 0;
+    const good = same && /\.avi$/.test(r.out) && Math.abs(sy) < 0.03 && q.codec === 'h264' && q.frames.length === 60 && Math.abs(sm) < 0.03 && !!q.audio === !!info.audio;
+    if (!good) bad++;
+    console.log(good ? 'ok  ' : 'FAIL', f, 'lossless', same, got.length, 'sync', sy.toFixed(4), '| MP4', q.codec, q.frames.length, 'sync', sm.toFixed(4));
+  }
   const o = (w, h, c, b) => { const x = E.outputSize({ width: w, height: h }, c, b); return `${x.w}x${x.h}`; };
   assert.equal(o(3840, 2160, null, { w: 1920, h: 1080 }), '1920x1080');
   assert.equal(o(3840, 2160, { w: 1215, h: 2160 }, { w: 1920, h: 1080 }), '1080x1920');

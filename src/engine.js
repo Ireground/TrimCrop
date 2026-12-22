@@ -3,7 +3,8 @@
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { readIndex } = require('./mp4');
+const mp4 = require('./mp4');
+const avi = require('./avi');
 
 function ffmpegPath() {
   if (process.env.TRIMCROP_FFMPEG) return process.env.TRIMCROP_FFMPEG;
@@ -65,7 +66,19 @@ async function probe(file) {
     startTime: 0
   };
   let ix = null;
-  try { ix = readIndex(file); } catch (_) {}
+  try { ix = mp4.readIndex(file); } catch (_) {}
+  if (!ix) {
+    try { ix = avi.readIndex(file); } catch (_) {}
+    if (ix) {
+      info.fps = ix.fps;
+      if (ix.mjpeg && info.codec === 'mjpeg') {
+        info.mjpeg = true;
+        // Stays on this side: where each frame sits in the file.
+        Object.defineProperty(info, 'packets', { value: { pos: ix.pos, len: ix.len }, enumerable: false });
+      }
+    }
+  }
+  info.avi = /^Input #0, avi/m.test(stderr);
   if (ix) {
     info.frames = Array.from(ix.frames); info.keys = ix.keys; info.startTime = ix.startTime;
   } else {
@@ -112,11 +125,30 @@ function keyBefore(info, t) {
   return k;
 }
 
-/** One clip. o = {info, out, start, end (null = whole file), crop, box} */
+// One original picture of a Motion JPEG file, exactly as the camera wrote it.
+async function jpegFrame(info, i) {
+  const { pos, len } = info.packets;
+  while (i > 0 && !len[i]) i--; // an empty frame means "same picture as before"
+  const b = Buffer.alloc(len[i]);
+  const fh = info.packets.fh || (info.packets.fh = fs.promises.open(info.file, 'r'));
+  await (await fh).read(b, 0, b.length, pos[i]);
+  return avi.completeJpeg(b);
+}
+function closeFrames(info) { const p = info && info.packets; if (p && p.fh) { p.fh.then(h => h.close()).catch(() => {}); p.fh = null; } }
+
+// Just the sound, for playing next to those pictures.
+async function sound(info, out, signal) {
+  const r = await run(['-hide_banner', '-y', '-i', info.file, '-map', '0:a:0', '-vn', '-af', 'aresample=async=1:first_pts=0', '-c:a', 'pcm_s16le', '-f', 'wav', out], { signal });
+  if (r.code !== 0) throw new Error('The sound could not be read.');
+  return out;
+}
+
+/** One clip. o = {info, out, start, end (null = whole file), crop, box, mp4 (re-encode an AVI to MP4)} */
 async function exportClip(o, { onProgress, signal } = {}) {
   const { info } = o;
   if (path.resolve(o.out).toLowerCase() === path.resolve(info.file).toLowerCase()) throw new Error('That is the original file. Please pick another name: TrimCrop never overwrites your original.');
-  const lossless = !o.crop && !o.box;
+  const lossless = !o.crop && !o.box && !o.mp4;
+  const asAvi = lossless && info.avi; // a lossless AVI clip stays an AVI
   const whole = o.start == null;
   const half = 0.5 / info.fps;
   // A lossless clip can only begin on a keyframe, so it starts at the last one before the in point.
@@ -132,21 +164,28 @@ async function exportClip(o, { onProgress, signal } = {}) {
   let out = o.out;
   if (lossless) {
     args.push('-t', T(end - start - half * 0.5), '-c', 'copy', '-copypriorss:a', '0', '-avoid_negative_ts', 'make_zero');
+    // AVI sound comes in big blocks. Unpacking it to plain samples (nothing is lost) lets it be cut exactly with the picture.
+    if (asAvi) args.push('-c:a', /^pcm_(u8|s16le|s24le|s32le)$/.test(info.audio || '') ? info.audio : 'pcm_s16le');
     // Some cameras put a few frames before a keyframe that need the previous part of the video to decode.
     // After a cut they can only show garbage, so leave them out.
-    if (!atStart && /^(h264|hevc)$/.test(info.codec)) args.push('-bsf:v', "noise=drop='lt(pts,startpts)'");
-    if (info.codec === 'hevc') args.push('-tag:v', 'hvc1');
+    if (!atStart && !asAvi && /^(h264|hevc)$/.test(info.codec)) args.push('-bsf:v', "noise=drop='lt(pts,startpts)'");
+    if (info.codec === 'hevc' && !asAvi) args.push('-tag:v', 'hvc1');
   } else {
     args.push('-t', T(end - start - half * 0.5));
     const vf = filters(info, o.crop, o.box);
+    // Motion JPEG uses still-photo colours. Convert them to normal HD video colours, or editors show them slightly off.
+    const photo = info.codec === 'mjpeg';
+    if (photo) vf.push('scale=in_color_matrix=bt601:in_range=pc:out_color_matrix=bt709:out_range=tv', 'format=yuv420p');
     if (vf.length) args.push('-vf', vf.join(','));
-    args.push('-c:v', 'libx264', '-preset', 'medium', '-crf', '16', '-pix_fmt', info.fullRange ? 'yuvj420p' : 'yuv420p', '-profile:v', 'high', '-bf', '2', '-g', String(Math.max(1, Math.round(info.fps))));
+    if (photo) args.push('-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv');
+    args.push('-c:v', 'libx264', '-preset', 'medium', '-crf', '16', '-pix_fmt', info.fullRange && !photo ? 'yuvj420p' : 'yuv420p', '-profile:v', 'high', '-bf', '2', '-g', String(Math.max(1, Math.round(info.fps))));
     args.push(...(info.audio === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '320k']));
   }
-  if (/^pcm_/.test(info.audio || '') && lossless) out = out.replace(/\.mp4$/i, '.mov'); // MP4 can't hold uncompressed sound properly
-  args.push('-movflags', '+faststart');
+  if (asAvi) out = out.replace(/\.(mp4|mov)$/i, '.avi');
+  else if (/^pcm_/.test(info.audio || '') && lossless) out = out.replace(/\.mp4$/i, '.mov'); // MP4 can't hold uncompressed sound properly
+  if (!asAvi) args.push('-movflags', '+faststart');
   const tmp = out + '.part';
-  args.push('-f', /\.mov$/i.test(out) ? 'mov' : 'mp4', tmp);
+  args.push('-f', asAvi ? 'avi' : /\.mov$/i.test(out) ? 'mov' : 'mp4', tmp);
   const drop = () => { try { fs.unlinkSync(tmp); } catch (_) {} };
   let r;
   try {
@@ -193,4 +232,4 @@ async function makeProxy(info, out, { onProgress, signal } = {}) {
   return out;
 }
 
-module.exports = { probe, exportClip, thumb, snapshot, makeProxy, outputSize, ffmpegPath, run };
+module.exports = { probe, exportClip, thumb, snapshot, makeProxy, jpegFrame, closeFrames, sound, outputSize, ffmpegPath, run };

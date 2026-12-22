@@ -1,13 +1,14 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const v = $('v'), tl = $('tl'), cx2 = tl.getContext('2d');
+const v = new Player($('v'), $('jv')), tl = $('tl'), cx2 = tl.getContext('2d');
 const COLORS = ['#5cc4ff', '#ff8fb3', '#7be08a', '#c4a2ff', '#ffd45c', '#3df0d8', '#ff9d66', '#a9c4ff'];
 const RATIOS = [['Free', 0], ['16:9', 16 / 9], ['9:16', 9 / 16], ['1:1', 1], ['4:3', 4 / 3], ['3:4', 3 / 4], ['4:5', 4 / 5], ['21:9', 21 / 9]];
 const SIZES = [[2560, 1440], [1920, 1080], [1280, 720], [854, 480], [720, 480]];
 
 let info = null, st = null, pending = null, sel = null, regionsOnly = false, rev = null, loadId = 0;
 let view = { a: 0, b: 1 };
-const fresh = () => ({ regions: [], next: 1, crop: { on: false, ratio: 0, x: 0, y: 0, w: info.width, h: info.height }, size: { on: false, w: 1920, h: 1080 } });
+const fresh = () => ({ regions: [], next: 1, crop: { on: false, ratio: 0, x: 0, y: 0, w: info.width, h: info.height }, size: { on: false, w: 1920, h: 1080 }, mp4: likesMp4() });
+const likesMp4 = () => { try { return localStorage.aviMp4 === '1'; } catch (_) { return false; } }; // last choice for AVI files
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const tcode = (t, ms = true) => { t = Math.max(0, t) + 1e-6; const p = n => String(Math.floor(n)).padStart(2, '0'); return `${p(t / 3600)}:${p(t / 60 % 60)}:${p(t % 60)}` + (ms ? '.' + String(Math.floor(t * 1000 % 1000)).padStart(3, '0') : ''); };
@@ -117,7 +118,7 @@ function removeRegion(id) { st.regions = st.regions.filter(r => r.id !== id); if
 
 function refresh() {
   if (!info) return;
-  list(); layoutCrop(); sizes(); exportLabel(); hint(); buttons(); draw(); wantThumbs();
+  list(); layoutCrop(); sizes(); saveAs(); exportLabel(); hint(); buttons(); draw(); wantThumbs();
 }
 function hint() {
   clearTimeout(warnT);
@@ -157,7 +158,7 @@ async function pump() {
   if (busy >= 3 || !queue.length) return;
   const k = queue.shift(), id = loadId; if (thumbs.has(k)) return pump();
   thumbs.set(k, null); busy++;
-  const u = await tcApi.thumb(info.keys[k], 108); busy--;
+  const u = await (v.jpeg ? v.jpeg.thumb(frameAt(info.keys[k]), 108).catch(() => null) : tcApi.thumb(info.keys[k], 108)); busy--;
   if (id === loadId && u) { const im = new Image(); im.src = u; await im.decode().catch(() => {}); if (id === loadId) { thumbs.set(k, im); listSig = ''; if (!document.activeElement.closest?.('.reg')) list(); draw(); } }
   pump();
 }
@@ -202,7 +203,7 @@ function paint() {
   c.restore();
   // keyframe ticks (thinned out only when they'd touch)
   c.fillStyle = '#7f97ab'; let lx = -9;
-  for (let i = floorIdx(info.keys, view.a); i < info.keys.length && info.keys[i] <= view.b; i++) { const x = xOf(info.keys[i]); if (x - lx >= 3) { c.fillRect(Math.round(x), yKeys + 4, 1, 9); lx = x; } }
+  if (info.keys.length < info.frames.length) for (let i = floorIdx(info.keys, view.a); i < info.keys.length && info.keys[i] <= view.b; i++) { const x = xOf(info.keys[i]); if (x - lx >= 3) { c.fillRect(Math.round(x), yKeys + 4, 1, 9); lx = x; } }
   // regions
   const bar = (a, b, col, on, name) => {
     const x = xOf(a), w = Math.max(3, xOf(b) - x);
@@ -313,7 +314,7 @@ $('cropbox').onpointermove = e => {
   else { w = clamp(w, 32, mw); hh = clamp(hh, 32, mh); }
   c.w = Math.min(even(w), Math.floor(IW / 2) * 2); c.h = Math.min(even(hh), Math.floor(IH / 2) * 2);
   c.x = clamp(even(L ? ax - c.w : R ? ax : ax - c.w / 2), 0, IW - c.w); c.y = clamp(even(U ? ay - c.h : D ? ay : ay - c.h / 2), 0, IH - c.h);
-  layoutCrop(); sizes(); exportLabel();
+  layoutCrop(); sizes(); saveAs(); exportLabel();
 };
 $('cropbox').onpointerup = $('cropbox').onpointercancel = () => { if (cd) { cd = null; commit(); } };
 
@@ -339,14 +340,24 @@ function sizes() {
 
 // ---------- export ----------
 const cropOn = () => st.crop.on && (st.crop.w < Math.floor(info.width / 2) * 2 || st.crop.h < Math.floor(info.height / 2) * 2);
-const reenc = () => cropOn() || boxOn();
+const mustReenc = () => cropOn() || boxOn();
+const reenc = () => mustReenc() || (info.avi && !!st.mp4);
+function saveAs() { // only AVI files have a choice; crop and downscale always make an MP4
+  $('savesec').hidden = !info.avi; if (!info.avi) return;
+  const must = mustReenc(), m = reenc();
+  $('asavi').classList.toggle('on', !m); $('asmp4').classList.toggle('on', m); $('asavi').disabled = must;
+  $('asavi').title = must ? 'Crop and downscale need a re-encode, and those are saved as MP4' : 'Copies the original picture untouched';
+  $('asmp4').title = 'High-quality H.264 MP4: much smaller, plays everywhere';
+  $('saveinfo').textContent = must ? 'MP4 (re-encode)' : m ? 'Re-encode' : 'Original quality';
+}
+for (const [id, on] of [['asavi', false], ['asmp4', true]]) $(id).onclick = () => { if (!info) return; st.mp4 = on; try { localStorage.aviMp4 = on ? '1' : '0'; } catch (_) {} commit(); };
 function exportLabel() {
   const n = st.regions.length, b = $('export'), r = reenc(); b.disabled = !n && !r; b.classList.toggle('lossless', !r);
   b.firstChild.textContent = n > 1 ? `Export ${n} clips` : n ? 'Export 1 clip' : r ? 'Export whole video' : 'Export';
   $('exmode').textContent = r ? 'Re-encode' : 'Lossless';
-  b.title = r ? 'Crop and downscale need a re-encode: high-quality H.264, same frame rate, sound kept (Ctrl+E)' : 'Copies the original picture and sound untouched (Ctrl+E)';
+  b.title = r ? 'Re-encode: high-quality H.264 MP4, same frame rate, sound kept (Ctrl+E)' : 'Copies the original picture and sound untouched (Ctrl+E)';
 }
-const opts = () => ({ crop: cropOn() ? { x: st.crop.x, y: st.crop.y, w: st.crop.w, h: st.crop.h } : null, box: boxOn() ? { w: st.size.w, h: st.size.h } : null });
+const opts = () => ({ crop: cropOn() ? { x: st.crop.x, y: st.crop.y, w: st.crop.w, h: st.crop.h } : null, box: boxOn() ? { w: st.size.w, h: st.size.h } : null, mp4: info.avi && !!st.mp4 });
 const base = () => info.name.replace(/\.[^.]+$/, '');
 let exp = null;
 async function doExport() {
@@ -355,10 +366,10 @@ async function doExport() {
   stop();
   const o = opts(), sz = outSize(o.box && [o.box.w, o.box.h]);
   const clips = st.regions.length ? ordered().map(r => ({ start: r.start, end: r.end, title: r.name, file: /^Region \d+$/.test(r.name) ? `${base()} - ${r.name}` : r.name }))
-    : [{ start: null, end: null, title: info.name, file: `${base()} - ${sz.w}x${sz.h}` }];
-  const outs = await tcApi.chooseOutput(clips); if (!outs) return;
+    : [{ start: null, end: null, title: info.name, file: mustReenc() ? `${base()} - ${sz.w}x${sz.h}` : base() }];
+  const outs = await tcApi.chooseOutput(clips, info.avi && !reenc() ? 'avi' : 'mp4'); if (!outs) return;
   exp = { t0: Date.now(), files: [], p: clips.map(() => 0), d: clips.map(c => c.start == null ? info.duration : c.end - c.start) };
-  $('mtitle').textContent = o.crop || o.box ? `Re-encoding to ${sz.w} × ${sz.h}…` : 'Saving without re-encoding…';
+  $('mtitle').textContent = reenc() ? `Re-encoding to ${sz.w} × ${sz.h}…` : 'Saving without re-encoding…';
   $('mlist').innerHTML = clips.map(c => `<div class="it"><span>${esc(c.title)}</span><div class="bar"><i></i></div></div>`).join('');
   $('mmsg').textContent = ''; $('mshow').hidden = true; $('mclose').textContent = 'Cancel'; $('modal').hidden = false; $('mclose').focus();
   const r = await tcApi.runExport(clips.map((c, i) => ({ start: c.start, end: c.end, out: outs[i] })), o);
@@ -387,21 +398,20 @@ async function open(file) {
   if (id !== loadId) return;
   stop(); info = r.info; thumbs.clear(); queue = []; sel = pending = target = null; regionsOnly = false; listSig = '';
   st = r.session ? Object.assign(fresh(), r.session) : fresh(); hist = [JSON.stringify(st)]; hpos = 0; view = { a: 0, b: info.duration };
-  const codec = { h264: 'H.264', hevc: 'H.265' }[info.codec] || info.codec;
+  const codec = { h264: 'H.264', hevc: 'H.265', mjpeg: 'Motion JPEG' }[info.codec] || info.codec;
   $('fileinfo').innerHTML = `<b>${esc(info.name)}</b>${info.width} × ${info.height} · ${+info.fps.toFixed(2)} fps · ${codec} · ${short(info.duration)} · ${info.bytes > 1e9 ? (info.bytes / 1e9).toFixed(1) + ' GB' : Math.ceil(info.bytes / 1e6) + ' MB'}`;
   $('empty').hidden = true; $('frame').hidden = false; fitFrame(); refresh();
-  let ok = await tryPlay(r.url);
+  let ok = false;
+  if (info.mjpeg) { // drawn straight from the original, so there is nothing to wait for
+    const file = info.file; ok = await v.openJpeg(info, i => tcApi.frame(file, i));
+    if (id !== loadId) return;
+    if (ok && info.audio) { const j = v.jpeg; tcApi.openSound().then(u => j.setAudio(u)).catch(() => { if (id === loadId) warn("The sound couldn't be read for playback. Exports still try to keep it."); }); }
+  } else ok = await v.openVideo(r.url);
   if (!ok && id === loadId) {
     busyMsg("Your computer can't play this video directly, so I'm making a light preview copy. Exports still use the original.", 0);
-    try { const u = await tcApi.makeProxy(); if (id !== loadId) return; ok = await tryPlay(u); } catch (e) { if (id === loadId) warn(e.message.replace(/^.*?Error: /, '')); }
+    try { const u = await tcApi.makeProxy(); if (id !== loadId) return; ok = await v.openVideo(u); } catch (e) { if (id === loadId) warn(e.message.replace(/^.*?Error: /, '')); }
   }
   if (id === loadId) { busyMsg(null); if (r.session && st.regions.length) warn('Your regions from last time are back.'); draw(); }
-}
-function tryPlay(url) {
-  return new Promise(res => {
-    const end = ok => { v.onloadeddata = v.onerror = null; res(ok); };
-    v.onloadeddata = () => end(v.videoWidth > 0); v.onerror = () => end(false); v.src = url;
-  });
 }
 function busyMsg(t, p) { $('busy').hidden = t == null; if (t != null) { $('busytext').textContent = t; $('busybar').style.width = (p || 0) * 100 + '%'; } }
 tcApi.on('proxy-progress', p => { $('busybar').style.width = p * 100 + '%'; });

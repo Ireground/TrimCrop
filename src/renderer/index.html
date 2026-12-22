@@ -20,7 +20,7 @@
 <main>
   <section id="stage">
     <div id="frame" hidden>
-      <video id="v" preload="auto"></video>
+      <video id="v" preload="auto"></video><canvas id="jv" hidden></canvas>
       <div id="cropbox" hidden>
         <i class="g v1"></i><i class="g v2"></i><i class="g h1"></i><i class="g h2"></i>
         <b data-h="nw"></b><b data-h="n"></b><b data-h="ne"></b><b data-h="e"></b><b data-h="se"></b><b data-h="s"></b><b data-h="sw"></b><b data-h="w"></b>
@@ -46,6 +46,10 @@
     <section id="sizesec">
       <h2><button class="power" id="sizeon" aria-label="Downscale on or off"></button>Downscale <span id="sizeinfo"></span></h2>
       <div class="body"><div class="seg" id="sizes"></div></div>
+    </section>
+    <section id="savesec" class="on" hidden>
+      <h2>Save as <span id="saveinfo"></span></h2>
+      <div class="body"><div class="seg" id="saveas"><button id="asavi">AVI, lossless</button><button id="asmp4">MP4</button></div></div>
     </section>
   </aside>
 </main>
@@ -74,6 +78,7 @@
   <h1 id="mtitle"></h1><div id="mlist"></div><p id="mmsg"></p>
   <div class="row"><button id="mshow" hidden>Show in folder</button><button id="mclose" class="go">Cancel</button></div>
 </div></div>
+<script src="player.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

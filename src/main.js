@@ -7,7 +7,7 @@ const os = require('os');
 const { pathToFileURL } = require('url');
 const engine = require('./engine');
 
-const VIDEO = /\.(mp4|m4v|mov)$/i;
+const VIDEO = /\.(mp4|m4v|mov|avi)$/i;
 let win = null, exporting = null, proxyAbort = null, info = null;
 const tmpRoot = path.join(os.tmpdir(), 'TrimCrop', String(process.pid));
 const fileFromArgs = argv => argv.slice(1).find(a => VIDEO.test(a) && fs.existsSync(a));
@@ -60,12 +60,13 @@ ipcMain.handle('session:save', (e, state) => {
 
 // ---------- opening ----------
 ipcMain.handle('open:dialog', async () => {
-  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Video', extensions: ['mp4', 'm4v', 'mov'] }, { name: 'All files', extensions: ['*'] }] });
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Video', extensions: ['mp4', 'm4v', 'mov', 'avi'] }, { name: 'All files', extensions: ['*'] }] });
   return r.canceled ? null : r.filePaths[0];
 });
 ipcMain.handle('open:file', async (e, file) => {
   if (proxyAbort) { proxyAbort.abort(); proxyAbort = null; }
   const next = await engine.probe(file);
+  engine.closeFrames(info);
   info = next;
   win.setTitle(`${info.name} - TrimCrop`);
   return { info, url: pathToFileURL(file).href, session: readSess()[sessKey(info)] || null };
@@ -77,6 +78,13 @@ ipcMain.handle('open:proxy', async () => {
   await engine.makeProxy(info, out, { signal: ac.signal, onProgress: p => send('proxy-progress', p) });
   return pathToFileURL(out).href;
 });
+// Motion JPEG files: pictures come one by one from the original, sound as a small separate file.
+ipcMain.handle('frame', (e, file, i) => info && info.packets && info.file === file ? engine.jpegFrame(info, i).catch(() => null) : null);
+ipcMain.handle('open:sound', async () => {
+  const ac = proxyAbort = new AbortController();
+  fs.mkdirSync(tmpRoot, { recursive: true });
+  return pathToFileURL(await engine.sound(info, path.join(tmpRoot, `sound-${Date.now()}.wav`), ac.signal)).href;
+});
 ipcMain.handle('thumb', (e, t, h) => info ? engine.thumb(info, t, h).catch(() => null) : null);
 
 // ---------- saving ----------
@@ -87,19 +95,20 @@ const clean = n => {
   n = n.replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').replace(/[. ]+$/, '').trim().slice(0, 150) || 'Clip';
   return /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(n) ? n + '_' : n;
 };
-const free = (dir, name, taken) => {
+const free = (dir, name, ext, taken) => {
   for (let i = 1; ; i++) {
-    const f = path.join(dir, `${name}${i > 1 ? ` (${i})` : ''}.mp4`);
+    const f = path.join(dir, `${name}${i > 1 ? ` (${i})` : ''}.${ext}`);
     const alt = f.replace(/\.mp4$/, '.mov');
     if (!taken.has(f.toLowerCase()) && !fs.existsSync(f) && !fs.existsSync(alt)) { taken.add(f.toLowerCase()); return f; }
   }
 };
 
-ipcMain.handle('export:choose', async (e, clips) => {
+ipcMain.handle('export:choose', async (e, clips, ext) => { // ext: 'mp4', or 'avi' for lossless clips from an AVI
   if (clips.length === 1) {
-    const r = await dialog.showSaveDialog(win, { title: 'Save clip as', defaultPath: path.join(startDir(), clean(clips[0].file) + '.mp4'), filters: [{ name: 'MP4 video', extensions: ['mp4'] }] });
+    const r = await dialog.showSaveDialog(win, { title: 'Save clip as', defaultPath: path.join(startDir(), `${clean(clips[0].file)}.${ext}`), filters: [{ name: `${ext.toUpperCase()} video`, extensions: [ext] }] });
     if (r.canceled) return null;
-    const f = /\.(mp4|mov)$/i.test(r.filePath) ? r.filePath : r.filePath + '.mp4';
+    let f = r.filePath;
+    if (!(ext === 'avi' ? /\.avi$/i : /\.(mp4|mov)$/i).test(f)) f = free(path.dirname(f), path.basename(f).replace(/\.(mp4|mov|avi)$/i, ''), ext, new Set());
     if (path.resolve(f).toLowerCase() === path.resolve(info.file).toLowerCase()) {
       dialog.showErrorBox('TrimCrop', "That's your original video, and TrimCrop never overwrites it. Please pick another name.");
       return null;
@@ -111,7 +120,7 @@ ipcMain.handle('export:choose', async (e, clips) => {
   if (r.canceled) return null;
   remember(r.filePaths[0]);
   const taken = new Set();
-  return clips.map(c => free(r.filePaths[0], clean(c.file), taken));
+  return clips.map(c => free(r.filePaths[0], clean(c.file), ext, taken));
 });
 
 ipcMain.handle('export:run', async (e, clips, opts) => {

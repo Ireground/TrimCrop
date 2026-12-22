@@ -1,6 +1,6 @@
 # TrimCrop
 
-Cuts clips out of long MP4 videos without re-encoding, and crops or downscales them when you need it.
+Cuts clips out of long MP4 and AVI videos without re-encoding, and crops or downscales them when you need it.
 
 ## Install
 Go to **Releases**, download `TrimCrop_…_x64-setup.exe` and run it. Windows may say "Windows protected your PC" because the app isn't signed: click **More info → Run anyway**.
@@ -17,10 +17,15 @@ In and out points stay on exactly the frame you pick. A lossless cut can only be
 ## Crop and downscale
 Each has its own on/off button. When either one is on, the button says **Re-encode**: H.264, CRF 16, original frame rate. AAC sound is copied, other sound becomes AAC 320 kb/s. Videos are never stretched or enlarged. The crop applies to the whole video.
 
+## AVI files
+Motion JPEG AVIs (hunting cams, older cameras) open instantly: TrimCrop shows the original frames itself, without making a preview copy. Every frame is a keyframe, so lossless cuts start exactly on your in point. Other kinds of AVI still get a light preview copy first.
+
+**Save as** (shown for AVI files): **AVI, lossless** copies the original picture; the sound is saved as plain uncompressed samples. **MP4** re-encodes. Crop and downscale always save an MP4. Your last choice is remembered.
+
 ## Keys
 i / o in and out · Space play · J K L reverse, stop, forward (again = faster) · ← → one frame · Shift+← → keyframes · P play regions only · S save frame as PNG · M mute · Delete remove region · Ctrl+Z / Ctrl+Y · Ctrl+O open · Ctrl+E export · wheel zooms the timeline, Shift+wheel scrolls.
 
 Regions are remembered per video. The original file is never overwritten.
 
 ## How it's built
-Electron (`src/`). `src/mp4.js` reads frame times and keyframes from the MP4's own index; `src/engine.js` runs the bundled ffmpeg (`ffmpeg-static`). `npm test` cuts test videos and compares every frame and the sound sync with the original. GitHub Actions tests and builds the installer on every push to `main`.
+Electron (`src/`). `src/mp4.js` reads frame times and keyframes from the MP4's own index and `src/avi.js` does the same for AVI; `src/renderer/player.js` plays Motion JPEG; `src/engine.js` runs the bundled ffmpeg (`ffmpeg-static`). `npm test` cuts test videos and compares every frame and the sound sync with the original. GitHub Actions tests and builds the installer on every push to `main`.
