@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src 'self' file:; style-src 'self' 'unsafe-inline'">
+<title>TrimCrop</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <img src="icon.png" alt="" class="logo">
+  <div class="brand"><b>TrimCrop</b><small id="ver"></small></div>
+  <button id="open">Open video…</button>
+  <div id="fileinfo"></div>
+  <span class="grow"></span>
+  <button id="undo" title="Undo (Ctrl+Z)">↶</button>
+  <button id="redo" title="Redo (Ctrl+Y)">↷</button>
+  <button id="export" class="go" disabled><b>Export</b><small id="exmode"></small></button>
+</header>
+<main>
+  <section id="stage">
+    <div id="frame" hidden>
+      <video id="v" preload="auto"></video>
+      <div id="cropbox" hidden>
+        <i class="g v1"></i><i class="g v2"></i><i class="g h1"></i><i class="g h2"></i>
+        <b data-h="nw"></b><b data-h="n"></b><b data-h="ne"></b><b data-h="e"></b><b data-h="se"></b><b data-h="s"></b><b data-h="sw"></b><b data-h="w"></b>
+        <span id="croplabel"></span>
+      </div>
+    </div>
+    <div id="empty"><img src="icon.png" alt=""><h1>Drop a video here</h1><p>or</p><button id="open2" class="go">Open video…</button></div>
+    <div id="busy" hidden><p id="busytext"></p><div class="bar"><i id="busybar"></i></div></div>
+  </section>
+  <aside>
+    <section class="regions">
+      <h2>Regions <span id="rcount"></span></h2>
+      <div id="rlist"></div>
+    </section>
+    <section id="cropsec">
+      <h2><button class="power" id="cropon" aria-label="Crop on or off"></button>Crop <span id="cropinfo"></span></h2>
+      <div class="body">
+        <div class="seg" id="ratios"></div>
+        <div class="nums"><label>X<input id="cx" type="number" min="0"></label><label>Y<input id="cy" type="number" min="0"></label><label>W<input id="cw" type="number" min="16"></label><label>H<input id="ch" type="number" min="16"></label></div>
+        <div class="row"><button id="ccenter">Centre</button><button id="cmax">Largest</button></div>
+      </div>
+    </section>
+    <section id="sizesec">
+      <h2><button class="power" id="sizeon" aria-label="Downscale on or off"></button>Downscale <span id="sizeinfo"></span></h2>
+      <div class="body"><div class="seg" id="sizes"></div></div>
+    </section>
+  </aside>
+</main>
+<footer>
+  <div id="transport">
+    <span id="time">00:00:00.000</span>
+    <span class="grow"></span>
+    <button id="pkey" title="Previous keyframe (Shift+←)">⇤ key</button>
+    <button id="pfr" title="One frame back (←)">◂</button>
+    <button id="play" class="round" title="Play / pause (Space)">▶</button>
+    <button id="nfr" title="One frame forward (→)">▸</button>
+    <button id="nkey" title="Next keyframe (Shift+→)">key ⇥</button>
+    <span class="gap"></span>
+    <button id="bin" class="io" title="Set the in point (I)">i&nbsp; In</button>
+    <button id="bout" class="io" title="Set the out point (O)">Out&nbsp; o</button>
+    <span class="gap"></span>
+    <button id="ponly" title="Play only your regions, one after the other (P)">Play regions only</button>
+    <span class="grow"></span>
+    <button id="snap" title="Save this frame as a PNG (S)">Save frame</button>
+    <button id="mute" title="Mute (M)">🔊</button><input id="vol" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume">
+  </div>
+  <canvas id="tl"></canvas>
+  <div id="hint"></div>
+</footer>
+<div id="modal" hidden><div class="card">
+  <h1 id="mtitle"></h1><div id="mlist"></div><p id="mmsg"></p>
+  <div class="row"><button id="mshow" hidden>Show in folder</button><button id="mclose" class="go">Cancel</button></div>
+</div></div>
+<script src="app.js"></script>
+</body>
+</html>
